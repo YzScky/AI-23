@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.29-poly-s7only-5";
+var VERSION3 = "v2026.12.29-poly-s7only-6";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118093,8 +118093,8 @@ C.stopLossU = 999;
 C.dailyLossLimitU = 999;
 C.s7.priceLow = 0.6;
 C.s7.priceHigh = 0.7;
-C.s7.bucketSec = 93;
-C.s7.bucketToleranceSec = 3;
+C.s7.bucketSec = 120;
+C.s7.bucketToleranceSec = 90;
 C.s7.maxSpread = 0.02;
 C.s7.volPercentileMax = 80;
 https2.globalAgent = new https2.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
@@ -118327,7 +118327,6 @@ try {
 }
 var saveState = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 var orderedKeys = new Set(state.orders.map((o) => `${o.strategy}:${o.tf}:${o.windowStart}`));
-var s7EvaluatedKeys = /* @__PURE__ */ new Set();
 var consecutiveApiFails = 0;
 var consecutiveSkips = 0;
 var dash = { startedAt: Date.now(), lastTickAt: null, balanceU: null, balanceAt: null, balanceRefreshing: false, signals: null };
@@ -118491,6 +118490,13 @@ async function initLive() {
   const balanceU = Number(bal.balance) / 1e6;
   const allowances = Object.values(bal.allowances || {}).map((v) => Number(v) / 1e6);
   say(`pUSD \u4F59\u989D ${balanceU.toFixed(2)}U\uFF0C\u6388\u6743\u989D\u5EA6 ${allowances.length ? Math.min(...allowances).toFixed(2) : "\u672A\u77E5"}U`);
+  try {
+    const co = await client.getClosedOnlyMode();
+    say(`\u8D26\u6237 closed-only\uFF08\u53EA\u8BB8\u5E73\u4ED3\uFF09\u68C0\u67E5\uFF1A${JSON.stringify(co).slice(0, 200)}`);
+    if (co?.closed_only || co?.closedOnly) say("\u8B66\u544A\uFF1A\u8D26\u6237\u5904\u4E8E closed-only\uFF0C\u4E0B\u5355\u4F1A\u88AB\u62D2\uFF0C\u5148\u5728 polymarket.com \u7F51\u9875\u786E\u8BA4\u8D26\u6237\u72B6\u6001\u3002");
+  } catch (e) {
+    say(`closed-only \u68C0\u67E5\u5931\u8D25\uFF08\u4E0D\u5F71\u54CD\u542F\u52A8\uFF09\uFF1A${e.message}`);
+  }
   logEvent("live_init", { signer: signerAddress, funder: funder || null, sigType, balanceU });
   if (balanceU < 3) throw new Error(`pUSD \u4F59\u989D\u53EA\u6709 ${balanceU.toFixed(2)}U\uFF0C\u5148\u5145\u94B1\u518D\u8DD1\uFF08\u89C1\u5B89\u88C5\u8BF4\u660E\uFF09`);
   if (allowances.length && Math.min(...allowances) <= 0) {
@@ -118614,7 +118620,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
     const preSignPromise = signOrder({ ...orderBase, limitPrice }, firstVersion).then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
     const freshR = await freshPromise;
     timing.freshBookMs = Date.now() - tFresh;
-    const freshAsk = freshR.ok ? freshR.data.bestAsk : null;
+    let freshAsk = freshR.ok ? freshR.data.bestAsk : null;
     if (freshAsk == null || freshAsk > priceCap || freshAsk < C.tailLow) {
       timing.totalMs = Date.now() - base2.decidedAt;
       const rec2 = { ...base2, status: "skipped", reason: "fresh_ask_out_of_range", freshAsk, timing };
@@ -118624,7 +118630,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
       logEvent("live_order", rec2);
       return;
     }
-    const freshLimit = Math.min(Math.round((freshAsk + limitPad) * 100) / 100, priceCap);
+    let freshLimit = Math.min(Math.round((freshAsk + limitPad) * 100) / 100, priceCap);
     const bookAgeMs = Date.now() - freshR.at;
     const pre = await preSignPromise;
     if (!pre.ok) throw pre.e;
@@ -118636,16 +118642,54 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
     }
     let { resp, postMs } = await postSigned(signedInfo);
     timing.postMs = postMs;
-    const errText = String(resp?.error || resp?.errorMsg || "");
-    if (/invalid .*signature/i.test(errText)) {
-      say(`\u4E0B\u5355\u88AB\u62D2\uFF08${errText}\uFF09\uFF0C\u6362 Exchange V${firstVersion === 3 ? 2 : 3} \u57DF\u540D\u91CD\u8BD5\u4E00\u6B21`);
-      signedInfo = await signOrder({ ...orderBase, tickSize: freshR.data.tickSize || orderBase.tickSize, limitPrice: freshLimit }, firstVersion === 3 ? 2 : 3);
+    let usedVersion = firstVersion;
+    const respErr = (r) => {
+      const e = r?.error ?? r?.errorMsg ?? "";
+      return (typeof e === "string" ? e : JSON.stringify(e)).slice(0, 300);
+    };
+    if (/invalid .*signature/i.test(respErr(resp))) {
+      say(`\u4E0B\u5355\u88AB\u62D2\uFF08${respErr(resp)}\uFF09\uFF0C\u6362 Exchange V${firstVersion === 3 ? 2 : 3} \u57DF\u540D\u91CD\u8BD5\u4E00\u6B21`);
+      usedVersion = firstVersion === 3 ? 2 : 3;
+      signedInfo = await signOrder({ ...orderBase, tickSize: freshR.data.tickSize || orderBase.tickSize, limitPrice: freshLimit }, usedVersion);
       timing.signMs += signedInfo.signMs;
       ({ resp, postMs } = await postSigned(signedInfo));
       timing.postMs += postMs;
     }
+    if (Number(resp?.status) >= 400 && amt(resp?.takingAmount) === 0) {
+      say(`\u4E0B\u5355\u88AB\u670D\u52A1\u7AEF\u62D2\u7EDD HTTP ${resp.status}\uFF1A${respErr(resp) || "(\u65E0\u9519\u8BEF\u6B63\u6587)"}\uFF0C\u8BCA\u65AD\u540E\u540C\u7A97\u53E3\u91CD\u8BD5\u4E00\u6B21`);
+      try {
+        const co = await client.getClosedOnlyMode();
+        say(`\u8D26\u6237 closed-only \u68C0\u67E5\uFF1A${JSON.stringify(co).slice(0, 200)}`);
+      } catch (e) {
+        say(`closed-only \u68C0\u67E5\u5931\u8D25\uFF1A${e.message}`);
+      }
+      try {
+        await client.updateBalanceAllowance({ asset_type: "COLLATERAL" });
+      } catch {
+      }
+      await new Promise((r) => setTimeout(r, 1e3));
+      const retryBook = await fetchBook(token);
+      const retryAsk = retryBook.ok ? retryBook.data.bestAsk : null;
+      if (retryAsk != null && retryAsk >= C.tailLow && retryAsk <= priceCap) {
+        freshAsk = retryAsk;
+        freshLimit = Math.min(Math.round((retryAsk + limitPad) * 100) / 100, priceCap);
+        signedInfo = await signOrder({ ...orderBase, tickSize: retryBook.data.tickSize || orderBase.tickSize, limitPrice: freshLimit }, usedVersion);
+        timing.signMs += signedInfo.signMs;
+        ({ resp, postMs } = await postSigned(signedInfo));
+        timing.postMs += postMs;
+        say(`\u91CD\u8BD5\u7ED3\u679C\uFF1AHTTP/status=${resp?.status} success=${resp?.success} ${respErr(resp)}`);
+      } else {
+        say(`\u91CD\u8BD5\u653E\u5F03\uFF1A\u6700\u65B0\u5356\u4E00 ${retryAsk} \u4E0D\u5728\u53EF\u4E0B\u5355\u8303\u56F4\uFF08\u4E0A\u9650 ${priceCap}\uFF09`);
+      }
+    }
     timing.totalMs = Date.now() - base2.decidedAt;
-    consecutiveApiFails = 0;
+    const httpRejected = Number(resp?.status) >= 400 && amt(resp?.takingAmount) === 0;
+    if (httpRejected) {
+      consecutiveApiFails++;
+      if (Number(resp.status) === 403) {
+        say("403 \u591A\u534A\u662F\u68AF\u5B50\u8282\u70B9\u5730\u533A\u88AB Polymarket \u62E6\u622A\uFF1A\u6362\u4E00\u4E2A\u8282\u70B9\uFF08\u907F\u5F00\u7F8E\u56FD/\u82F1\u56FD/\u6CD5\u56FD/\u65B0\u52A0\u5761\u7B49\u53D7\u9650\u5730\u533A\uFF09\u540E\u91CD\u542F\u5B9E\u76D8\u3002\u7A0B\u5E8F\u4F1A\u7EE7\u7EED\u6BCF\u7A97\u53E3\u5C1D\u8BD5\u3002");
+      }
+    } else consecutiveApiFails = 0;
     const filledShares = amt(resp?.takingAmount);
     const paidU = amt(resp?.makingAmount);
     const rec = {
@@ -118656,11 +118700,12 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
       signMs: timing.signMs,
       postMs: timing.postMs,
       timing,
-      status: filledShares > 0 ? "filled" : "unfilled",
+      status: filledShares > 0 ? "filled" : httpRejected ? "error" : "unfilled",
       orderId: resp?.orderID || null,
       respStatus: resp?.status || null,
       success: resp?.success ?? null,
-      errorMsg: resp?.errorMsg || null,
+      error: httpRejected ? `HTTP ${resp.status} ${respErr(resp)}`.slice(0, 300) : null,
+      errorMsg: respErr(resp) || null,
       filledShares,
       cost: paidU,
       avgPrice: filledShares > 0 ? paidU / filledShares : null,
@@ -118673,7 +118718,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
     };
     state.orders.push(rec);
     saveState();
-    say(`\u5B9E\u76D8\u4E0B\u5355 ${strategy} ${tf} ${side}\uFF1A${rec.status === "filled" ? "\u5DF2\u6210\u4EA4" : "\u672A\u6210\u4EA4"} \u6210\u4EA4 ${filledShares}\u4EFD \u82B1\u8D39 ${paidU.toFixed(2)}U \u9650\u4EF7 ${freshLimit}\uFF08\u51B3\u7B56\u5356\u4E00 ${ask}\uFF0C\u6700\u65B0\u5356\u4E00 ${freshAsk}\uFF09\u670D\u52A1\u7AEF status=${resp?.status} success=${resp?.success} ${resp?.errorMsg || ""} \u8017\u65F6 \u8BC4\u4F30${timing.evalMs}ms \u76D8\u53E3${timing.freshBookMs}ms \u7B7E\u540D${timing.signMs}ms \u63D0\u4EA4${timing.postMs}ms \u603B${timing.totalMs}ms`);
+    say(`\u5B9E\u76D8\u4E0B\u5355 ${strategy} ${tf} ${side}\uFF1A${rec.status === "filled" ? "\u5DF2\u6210\u4EA4" : rec.status === "error" ? "\u88AB\u62D2\u7EDD" : "\u672A\u6210\u4EA4"} \u6210\u4EA4 ${filledShares}\u4EFD \u82B1\u8D39 ${paidU.toFixed(2)}U \u9650\u4EF7 ${freshLimit}\uFF08\u51B3\u7B56\u5356\u4E00 ${ask}\uFF0C\u6700\u65B0\u5356\u4E00 ${freshAsk}\uFF09\u670D\u52A1\u7AEF status=${resp?.status} success=${resp?.success} ${respErr(resp)} \u8017\u65F6 \u8BC4\u4F30${timing.evalMs}ms \u76D8\u53E3${timing.freshBookMs}ms \u7B7E\u540D${timing.signMs}ms \u63D0\u4EA4${timing.postMs}ms \u603B${timing.totalMs}ms`);
     logEvent("live_order", rec);
   } catch (e) {
     consecutiveApiFails++;
@@ -118850,7 +118895,7 @@ async function tickInner() {
       vol.percentile == null ? "\u03C3\u5206\u4F4D\u65E0\u6570\u636E" : vol.percentile > C.s7.volPercentileMax ? `\u03C3\u5206\u4F4D${vol.percentile.toFixed(0)}>${C.s7.volPercentileMax}` : null,
       s7FavAsk == null ? "\u76D8\u53E3\u65E0\u6570\u636E" : s7FavAsk < C.s7.priceLow ? `\u70ED\u95E8\u4EF7${s7FavAsk.toFixed(3)}<${C.s7.priceLow.toFixed(2)}\u4E0D\u5728\u5E26\u5185` : s7FavAsk > C.s7.priceHigh ? `\u70ED\u95E8\u4EF7${s7FavAsk.toFixed(3)}>${C.s7.priceHigh.toFixed(2)}\u4E0D\u5728\u5E26\u5185` : null,
       s7FavAsk != null && s7Spread == null ? "\u4EF7\u5DEE\u65E0\u6570\u636E" : s7Spread != null && s7Spread > C.s7.maxSpread ? `\u4EF7\u5DEE${s7Spread.toFixed(3)}>${C.s7.maxSpread.toFixed(2)}` : null,
-      orderedKeys.has(`S7:${tf}:${windowStart}`) ? "\u672C\u7A97\u53E3\u5DF2\u4E0B\u5355" : s7EvaluatedKeys.has(`${tf}:${windowStart}`) ? "\u672C\u7A97\u53E3\u6162\u8282\u594F\u8BC4\u4F30\u70B9\u5DF2\u8FC7\uFF0C\u4E0D\u518D\u91CD\u8BD5" : null
+      orderedKeys.has(`S7:${tf}:${windowStart}`) ? "\u672C\u7A97\u53E3\u5DF2\u4E0B\u5355" : null
     ].filter(Boolean);
     const s7State = {
       favSide: s7FavSide,
@@ -118899,29 +118944,24 @@ async function tickInner() {
         signals: { ...signals, breakout: br.side, rangeHigh: br.high, rangeLow: br.low }
       });
     }
-    const s7EvalKey = `${tf}:${windowStart}`;
-    if (remaining <= C.s7.bucketSec && remaining > C.s7.bucketSec - C.s7.bucketToleranceSec && !s7EvaluatedKeys.has(s7EvalKey)) {
-      s7EvaluatedKeys.add(s7EvalKey);
-      say(`S7 ${tf} \u6162\u8282\u594F\u8BC4\u4F30\u70B9\uFF08\u5269${remaining}s\uFF0C\u5BF9\u9F50\u6A21\u62DFS7\uFF09\uFF1A\u70ED\u95E8${s7FavSide || "\u65E0\u76D8\u53E3"} ${s7FavAsk == null ? "" : s7FavAsk.toFixed(3)} \u03C3\u5206\u4F4D${vol.percentile?.toFixed(0)}${s7Missing.length ? " \u7F3A:" + s7Missing.join("/") : " \u6761\u4EF6\u9F50"}`);
-      if (vol.percentile != null && vol.percentile <= C.s7.volPercentileMax && upBook?.bestAsk != null && downBook?.bestAsk != null) {
-        const favSide = upBook.bestAsk >= downBook.bestAsk ? "Up" : "Down";
-        const favBook = favSide === "Up" ? upBook : downBook;
-        const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
-        if (favBook.bestAsk >= C.s7.priceLow && favBook.bestAsk <= C.s7.priceHigh && spread3 != null && spread3 <= C.s7.maxSpread) {
-          await enqueueOrder({
-            strategy: "S7",
-            tf,
-            windowStart,
-            side: favSide,
-            tickStartedAt,
-            positionId: favSide === "Up" ? ev.data.upPosition : ev.data.downPosition,
-            marketVersion: ev.data.marketVersion,
-            token: favSide === "Up" ? ev.data.upToken : ev.data.downToken,
-            book: favBook,
-            priceCap: C.s7.priceHigh,
-            signals: { ...signals, favAsk: favBook.bestAsk, spread: spread3 }
-          });
-        }
+    if (remaining <= C.s7.bucketSec && remaining > C.s7.bucketSec - C.s7.bucketToleranceSec && vol.percentile != null && vol.percentile <= C.s7.volPercentileMax && upBook?.bestAsk != null && downBook?.bestAsk != null) {
+      const favSide = upBook.bestAsk >= downBook.bestAsk ? "Up" : "Down";
+      const favBook = favSide === "Up" ? upBook : downBook;
+      const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
+      if (favBook.bestAsk >= C.s7.priceLow && favBook.bestAsk <= C.s7.priceHigh && spread3 != null && spread3 <= C.s7.maxSpread) {
+        await enqueueOrder({
+          strategy: "S7",
+          tf,
+          windowStart,
+          side: favSide,
+          tickStartedAt,
+          positionId: favSide === "Up" ? ev.data.upPosition : ev.data.downPosition,
+          marketVersion: ev.data.marketVersion,
+          token: favSide === "Up" ? ev.data.upToken : ev.data.downToken,
+          book: favBook,
+          priceCap: C.s7.priceHigh,
+          signals: { ...signals, favAsk: favBook.bestAsk, spread: spread3 }
+        });
       }
     }
   };
@@ -119018,7 +119058,7 @@ function dashState() {
     shares: o.filledShares || o.shares || null,
     fee: orderFee(o),
     cost: o.cost ?? null,
-    status: { filled: o.settledAt ? "\u5DF2\u6210\u4EA4\xB7\u5DF2\u7ED3\u7B97" : "\u5DF2\u6210\u4EA4", unfilled: "\u672A\u6210\u4EA4", skipped: "\u5DF2\u8DF3\u8FC7", error: "\u5931\u8D25", "dry-run": "\u6A21\u62DF" }[o.status] || o.status,
+    status: ({ filled: o.settledAt ? "\u5DF2\u6210\u4EA4\xB7\u5DF2\u7ED3\u7B97" : "\u5DF2\u6210\u4EA4", unfilled: "\u672A\u6210\u4EA4", skipped: "\u5DF2\u8DF3\u8FC7", error: "\u5931\u8D25", "dry-run": "\u6A21\u62DF" }[o.status] || o.status) + (o.status === "error" && o.error ? "\uFF1A" + String(o.error).slice(0, 80) : ""),
     outcome: o.outcome === "Up" ? "\u6DA8" : o.outcome === "Down" ? "\u8DCC" : o.outcome ?? null,
     pnl: o.pnl ?? null,
     settledAt: o.settledAt ?? null
@@ -119136,7 +119176,7 @@ async function main() {
     say("\u5355\u8F6E\u8BC4\u4F30\u5B8C\u6210\u3002");
     return;
   }
-  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1AS7 \u6162\u8282\u594F\u5BF9\u9F50\u6A21\u62DFS7\uFF08\u6BCF\u7A97\u53E3\u5269\u7EA693\u79D2\u8BC4\u4F30\u4E00\u6B21\uFF0C\u4E0D\u91CD\u8BD5\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
+  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\uFF08\u5FEB\u8282\u594F\u5BF9\u9F50\u6A21\u62DFS7fr\uFF0CS7 \u5269 120 \u79D2\u5185\u89E6\u53D1\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
   setInterval(() => tick().catch((e) => say("tick \u5F02\u5E38", e.message)), C.tickMs);
 }
 main().catch((e) => {
