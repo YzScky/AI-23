@@ -1,4 +1,4 @@
-import {createRequire} from 'node:module';const require=createRequire(import.meta.url);
+import { createRequire } from 'module'; const require = createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -118346,6 +118346,18 @@ try {
   }
 } catch {
 }
+{
+  const byKey = /* @__PURE__ */ new Map();
+  for (const o of state.orders) {
+    const k = `${o.strategy}:${o.tf}:${o.windowStart}:${o.decidedAt}`;
+    const prev = byKey.get(k);
+    if (!prev || o.settledAt && !prev.settledAt || o.pnl != null && prev.pnl == null) byKey.set(k, o);
+  }
+  state.orders = [...byKey.values()];
+  state.realizedPnl = state.orders.filter((o) => o.status === "filled" && o.settledAt && o.pnl != null).reduce((sum, o) => sum + o.pnl, 0);
+  if (state.halted && /连续跳过|可用额度|累计亏损/.test(state.halted)) state.halted = null;
+  saveState();
+}
 function dayStartCST(ts) {
   const d = new Date(ts + 8 * 36e5);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - 8 * 36e5;
@@ -118361,7 +118373,7 @@ function riskCheck(estCostU) {
   const todayPnl = state.orders.filter((o) => o.settledAt && o.settledAt >= today0).reduce((s, o) => s + (o.pnl || 0), 0);
   if (todayPnl <= -C.dailyLossLimitU) return `\u65E5\u4E8F ${(-todayPnl).toFixed(2)}U \u8FBE\u65E5\u9650 ${C.dailyLossLimitU}U\uFF0C\u4ECA\u65E5\u505C`;
   const openCost = state.orders.filter((o) => o.status === "filled" && !o.settledAt).reduce((s, o) => s + (o.cost || 0), 0);
-  const equity = C.capitalCapU + state.realizedPnl;
+  const equity = dash.balanceU != null ? dash.balanceU : C.capitalCapU + state.realizedPnl;
   if (openCost + estCostU > equity) return `\u53EF\u7528\u989D\u5EA6\u4E0D\u8DB3\uFF08\u6743\u76CA ${equity.toFixed(2)}U\uFF0C\u672A\u7ED3\u7B97\u5360\u7528 ${openCost.toFixed(2)}U\uFF0C\u672C\u5355\u7EA6 ${estCostU.toFixed(2)}U\uFF09`;
   return null;
 }
