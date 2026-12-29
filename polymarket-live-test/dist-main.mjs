@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.29-poly-s7only-4";
+var VERSION3 = "v2026.12.29-poly-s7only-5";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118965,6 +118965,29 @@ function summarize(orders) {
     pnl: orders.reduce((sum, o) => sum + (o.pnl || 0), 0)
   };
 }
+function tradingDayStart08CST(now = Date.now()) {
+  const beijing = new Date(now + 8 * 36e5);
+  let start = Date.UTC(beijing.getUTCFullYear(), beijing.getUTCMonth(), beijing.getUTCDate());
+  if (start > now) start -= 864e5;
+  return start;
+}
+function todaySummary(orders, now = Date.now()) {
+  const dayStart = tradingDayStart08CST(now);
+  const dayEnd = dayStart + 864e5;
+  const filled = orders.filter((o) => o.status === "filled");
+  const opened = filled.filter((o) => o.decidedAt >= dayStart && o.decidedAt < dayEnd);
+  const settled = filled.filter((o) => o.settledAt >= dayStart && o.settledAt < dayEnd && (o.pnl != null || o.outcome));
+  const wins = settled.filter((o) => o.pnl != null ? o.pnl > 0 : o.side === o.outcome).length;
+  return {
+    dayStart,
+    dayEnd,
+    opened: opened.length,
+    settled: settled.length,
+    wins,
+    winRate: settled.length ? wins / settled.length : null,
+    realizedPnl: settled.reduce((sum, o) => sum + (o.pnl || 0), 0)
+  };
+}
 async function refreshBalance() {
   if (!LIVE || !client || dash.balanceRefreshing) return;
   if (dash.balanceAt && Date.now() - dash.balanceAt < 3e4) return;
@@ -119012,6 +119035,7 @@ function dashState() {
     signals: dash.signals,
     summary: {
       all: summarize(state.orders),
+      today: todaySummary(state.orders),
       S4: summarize(state.orders.filter((o) => o.strategy === "S4")),
       S7: summarize(state.orders.filter((o) => o.strategy === "S7"))
     },
@@ -119036,7 +119060,7 @@ th{color:#9aa3b2;font-weight:500}td:first-child,th:first-child{text-align:left}
 <div class="wrap" id="signals" style="padding:12px 16px;margin-bottom:14px;font-size:14px;line-height:1.7">\u4FE1\u53F7\u52A0\u8F7D\u4E2D\u2026</div>
 <div class="wrap"><table><thead><tr><th>\u65F6\u95F4</th><th>\u7B56\u7565</th><th>\u5E02\u573A</th><th>\u65B9\u5411</th><th>\u51B3\u7B56\u4EF7</th><th>\u6210\u4EA4\u4EF7</th><th>\u4EFD\u989D</th><th>\u8D39\u7528(\u4F30)</th><th>\u72B6\u6001</th><th>\u7ED3\u679C</th><th>\u76C8\u4E8FU</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
-<div class="note">\u6BCF 10 \u79D2\u81EA\u52A8\u5237\u65B0 \xB7 \u4F59\u989D 30 \u79D2\u67E5\u4E00\u6B21 \xB7 \u8D39\u7528\u4E3A\u6309 0.05\xB7p\xB7(1-p)\xB7\u4EFD\u989D\u4F30\u7B97 \xB7 \u53EA\u8BFB\u9875\u9762\uFF0C\u4E0D\u4E0B\u5355</div>
+<div class="note">\u6BCF 10 \u79D2\u81EA\u52A8\u5237\u65B0 \xB7 \u4F59\u989D 30 \u79D2\u67E5\u4E00\u6B21 \xB7 \u4ECA\u65E5\u53E3\u5F84\uFF1A\u5317\u4EAC\u65F6\u95F4 08:00 \u6362\u65E5\uFF0C\u53EA\u7B97\u5DF2\u6210\u4EA4\uFF08\u80DC\u7387\u6309\u4ECA\u65E5\u5DF2\u7ED3\u7B97\uFF09\xB7 \u8D39\u7528\u4E3A\u6309 0.05\xB7p\xB7(1-p)\xB7\u4EFD\u989D\u4F30\u7B97 \xB7 \u53EA\u8BFB\u9875\u9762\uFF0C\u4E0D\u4E0B\u5355</div>
 <script>
 const fmt=(v,d=2)=>v==null?'\u2014':Number(v).toFixed(d);
 const cls=v=>v==null?'':(v>=0?'pos':'neg');
@@ -119052,6 +119076,9 @@ async function load(){
     document.getElementById('cards').innerHTML=
       card('pUSD \u4F59\u989D',d.balanceU==null?'\u2014':fmt(d.balanceU)+'U')+
       card('\u7D2F\u8BA1\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(d.realizedPnl)+'U',cls(d.realizedPnl))+
+      card('\u4ECA\u65E5\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(s.today.realizedPnl)+'U',cls(s.today.realizedPnl))+
+      card('\u4ECA\u65E5\u80DC\u7387',s.today.winRate==null?'\u2014':(s.today.winRate*100).toFixed(0)+'% ('+s.today.wins+'/'+s.today.settled+')')+
+      card('\u4ECA\u65E5\u5F00\u5355\u6570',s.today.opened)+
       sum('\u5168\u90E8',s.all)+sum('S4',s.S4)+sum('S7',s.S7)+
       card('S4 \u76C8\u4E8F',fmt(s.S4.pnl)+'U',cls(s.S4.pnl))+card('S7 \u76C8\u4E8F',fmt(s.S7.pnl)+'U',cls(s.S7.pnl))+
       card('\u8FD0\u884C\u65F6\u957F',dur(d.uptimeSec))+card('\u6700\u8FD1\u8BC4\u4F30',d.lastTickAt?tm(d.lastTickAt).slice(11):'\u2014')+
