@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.30-poly-s7only-7";
+var VERSION3 = "v2026.12.30-poly-s7only-8";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -119076,6 +119076,8 @@ function dashState() {
     summary: {
       all: summarize(state.orders),
       today: todaySummary(state.orders),
+      todayS4: todaySummary(state.orders.filter((o) => o.strategy === "S4")),
+      todayS7: todaySummary(state.orders.filter((o) => o.strategy === "S7")),
       S4: summarize(state.orders.filter((o) => o.strategy === "S4")),
       S7: summarize(state.orders.filter((o) => o.strategy === "S7"))
     },
@@ -119119,6 +119121,11 @@ async function load(){
       card('\u4ECA\u65E5\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(s.today.realizedPnl)+'U',cls(s.today.realizedPnl))+
       card('\u4ECA\u65E5\u80DC\u7387',s.today.winRate==null?'\u2014':(s.today.winRate*100).toFixed(0)+'% ('+s.today.wins+'/'+s.today.settled+')')+
       card('\u4ECA\u65E5\u5F00\u5355\u6570',s.today.opened)+
+      card('S7\u4ECA\u65E5\u5F00\u5355\u6570',s.todayS7.opened)+
+      card('S7\u4ECA\u65E5\u80DC\u7387',s.todayS7.winRate==null?'\u2014':(s.todayS7.winRate*100).toFixed(0)+'% ('+s.todayS7.wins+'/'+s.todayS7.settled+')')+
+      card('S7\u4ECA\u65E5\u76C8\u4E8F',fmt(s.todayS7.realizedPnl)+'U',cls(s.todayS7.realizedPnl))+
+      card('S4\u4ECA\u65E5\u5F00\u5355\u6570',s.todayS4.opened)+
+      card('S4\u4ECA\u65E5\u80DC\u7387',s.todayS4.winRate==null?'\u2014':(s.todayS4.winRate*100).toFixed(0)+'% ('+s.todayS4.wins+'/'+s.todayS4.settled+')')+
       sum('\u5168\u90E8',s.all)+sum('S4',s.S4)+sum('S7',s.S7)+
       card('S4 \u76C8\u4E8F',fmt(s.S4.pnl)+'U',cls(s.S4.pnl))+card('S7 \u76C8\u4E8F',fmt(s.S7.pnl)+'U',cls(s.S7.pnl))+
       card('\u8FD0\u884C\u65F6\u957F',dur(d.uptimeSec))+card('\u6700\u8FD1\u8BC4\u4F30',d.lastTickAt?tm(d.lastTickAt).slice(11):'\u2014')+
