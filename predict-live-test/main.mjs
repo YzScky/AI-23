@@ -15,7 +15,7 @@ import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '2026.12.29-5';
+const VERSION = '2026.12.29-6';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = new Set(process.argv.slice(2));
 const LIVE = argv.has('--live');
@@ -32,11 +32,11 @@ const C = {
   maxConsecutiveApiFails: 5, maxConsecutiveSkips: 20, quoteMaxAgeSec: 30,
   tailLow: 0.15, tailHigh: 0.85, dashboardPort: 43139,
   s4: { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.80, minWindowAgeSec: 60, minRemainingSec: 60 },
-  s7: { bucketSec: 120, priceLow: 0.60, priceHigh: 0.70, maxSpread: 0.02, volPercentileMax: 80 },
+  s7: { bucketSec: 120, priceLow: 0.60, priceHigh: 0.70, maxSpread: 0.02, volPercentileMax: 80, boundaryMinUsd: 15, boundarySigmaK: 0.25 },
   ...cfg,
 };
 C.s4 = { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.80, minWindowAgeSec: 60, minRemainingSec: 60, ...(cfg.s4 || {}) };
-C.s7 = { bucketSec: 120, priceLow: 0.60, priceHigh: 0.70, maxSpread: 0.02, volPercentileMax: 80, ...(cfg.s7 || {}) };
+C.s7 = { bucketSec: 120, priceLow: 0.60, priceHigh: 0.70, maxSpread: 0.02, volPercentileMax: 80, boundaryMinUsd: 15, boundarySigmaK: 0.25, ...(cfg.s7 || {}) };
 
 const API = 'https://api.predict.fun';
 const USDT = '0x55d398326f99059fF775485246999027B3197955';
@@ -315,6 +315,46 @@ function windowBreakout(candles1m, windowStart, spot) {
   if (spot > high) return { side: 'Up', high, low };
   if (spot < low) return { side: 'Down', high, low };
   return null;
+}
+
+// 边界过滤（对齐 Polymarket 结算口径）：Polymarket 用 Chainlink 60 秒
+// TWAP 结算，Predict 用 Chainlink 即时价，窗口收盘离 strike 太近时两边
+// 易判反（实测基差约 $40、sd 约 $6.6）。本地用 1 秒 spot 采样算 60s
+// TWAP 近似 Polymarket 口径：TWAP 偏离开盘价太小（<阈值）或偏离方向与
+// 热门边不一致时 S7 不开单。阈值 = max($15, 0.25×剩余时间波动σ)；
+// 固定 $40 会误杀大半 0.60-0.70 带内单（该带偏离本身约 $25-40），故取
+// 基差 sd 的约 2 倍作地板、随波动放大。
+const spotHistory = []; // {t: ms, p}
+function recordSpot(spot) {
+  const now = Date.now();
+  spotHistory.push({ t: now, p: spot });
+  while (spotHistory.length && now - spotHistory[0].t > 180000) spotHistory.shift();
+}
+function twap60(spot, candles1m) {
+  const now = Date.now();
+  const w = spotHistory.filter(x => now - x.t <= 60000);
+  if (w.length >= 30) return { value: w.reduce((a, x) => a + x.p, 0) / w.length, samples: w.length };
+  // 刚启动采样不足：用上一根已收 1m K 线收盘与现价均值近似
+  const cs = closedCs(candles1m);
+  const prev = cs.length ? cs[cs.length - 1].close : spot;
+  return { value: (prev + spot) / 2, samples: w.length };
+}
+function windowOpenPrice(candles1m, windowStart) {
+  const c = (candles1m || []).find(x => x.time === windowStart)
+    || (candles1m || []).filter(x => x.time >= windowStart).sort((a, b) => a.time - b.time)[0];
+  return c ? c.open : null;
+}
+function boundaryCheck({ twap, open, favSide, spot, sigma, remaining }) {
+  if (open == null || !(twap > 0)) return { ok: false, dev: null, threshold: null, reason: '开盘价无数据' };
+  const dev = twap - open;
+  const remainSigmaUsd = sigma > 0 ? spot * sigma * Math.sqrt(Math.max(remaining, 1) / 60) : 0;
+  const threshold = Math.max(C.s7.boundaryMinUsd, C.s7.boundarySigmaK * remainSigmaUsd);
+  if (Math.abs(dev) < threshold)
+    return { ok: false, dev, threshold, reason: `边界太近(TWAP偏离$${dev.toFixed(0)}<阈值$${threshold.toFixed(0)})` };
+  const twapSide = dev > 0 ? 'Up' : 'Down';
+  if (favSide && twapSide !== favSide)
+    return { ok: false, dev, threshold, reason: `TWAP方向${twapSide}与热门${favSide}不一致(偏离$${dev.toFixed(0)})` };
+  return { ok: true, dev, threshold, reason: null };
 }
 
 // ---------- Predict API ----------
@@ -1265,7 +1305,9 @@ async function tickInner() {
     feedErr.sig = null; feedErr.failingSince = null;
   }
   const spot = spotR.data, vol = volPercentile(k1.data);
-  const sigState = { at: Date.now(), spot, volPercentile: vol.percentile, relVol: vol.relVol, windows: {} };
+  recordSpot(spot);
+  const tw = twap60(spot, k1.data);
+  const sigState = { at: Date.now(), spot, twap60: tw.value, twapSamples: tw.samples, volPercentile: vol.percentile, relVol: vol.relVol, windows: {} };
   dash.signals = sigState;
 
   const processWindow = async tf => {
@@ -1284,13 +1326,16 @@ async function tickInner() {
     const bookR = await fetchBook(market.marketId, (remaining <= 180 || s4Near) ? 0 : 5000);
     const book = bookR.ok ? bookR.data : null;
     const upBook = book?.up || null, downBook = book?.down || null;
-    const signals = { spot, volPercentile: vol.percentile, relVol: vol.relVol, remaining };
+    const signals = { spot, twap60: tw.value, volPercentile: vol.percentile, relVol: vol.relVol, remaining };
 
     const s7FavSide = upBook?.bestAsk != null && downBook?.bestAsk != null
       ? (upBook.bestAsk >= downBook.bestAsk ? 'Up' : 'Down') : null;
     const s7FavBook = s7FavSide === 'Up' ? upBook : s7FavSide === 'Down' ? downBook : null;
     const s7FavAsk = s7FavBook?.bestAsk ?? null;
     const s7Spread = s7FavBook?.bestBid != null ? s7FavBook.bestAsk - s7FavBook.bestBid : null;
+    const winOpen = windowOpenPrice(k1.data, windowStart);
+    const boundary = boundaryCheck({ twap: tw.value, open: winOpen, favSide: s7FavSide,
+      spot, sigma: vol.sigma, remaining });
     const s7Missing = [
       remaining > C.s7.bucketSec ? `剩${remaining}s，未到${C.s7.bucketSec}s评估点`
         : remaining <= 30 ? `已过评估窗口(剩${remaining}s)` : null,
@@ -1302,9 +1347,11 @@ async function tickInner() {
       s7FavAsk != null && s7Spread == null ? '价差无数据'
         : s7Spread != null && s7Spread > C.s7.maxSpread ? `价差${s7Spread.toFixed(3)}>${C.s7.maxSpread.toFixed(2)}` : null,
       orderedKeys.has(`S7:${tf}:${windowStart}`) ? '本窗口已下单' : null,
+      boundary.ok ? null : boundary.reason,
     ].filter(Boolean);
     const s7State = { favSide: s7FavSide, favAsk: s7FavAsk, favBid: s7FavBook?.bestBid ?? null,
       spread: s7Spread, remaining, volPercentile: vol.percentile,
+      boundaryDev: boundary.dev, boundaryThreshold: boundary.threshold, windowOpen: winOpen,
       inBand: s7FavAsk != null && s7FavAsk >= C.s7.priceLow && s7FavAsk <= C.s7.priceHigh,
       ready: s7Missing.length === 0, missing: s7Missing };
 
@@ -1338,10 +1385,11 @@ async function tickInner() {
       const favBook = favSide === 'Up' ? upBook : downBook;
       const spread = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
       if (favBook.bestAsk >= C.s7.priceLow && favBook.bestAsk <= C.s7.priceHigh
-          && spread != null && spread <= C.s7.maxSpread) {
+          && spread != null && spread <= C.s7.maxSpread && boundary.ok) {
         await enqueueOrder({ strategy: 'S7', tf, windowStart, side: favSide, market, tickStartedAt,
           bookSide: favBook, priceCap: C.s7.priceHigh,
-          signals: { ...signals, favAsk: favBook.bestAsk, spread } });
+          signals: { ...signals, favAsk: favBook.bestAsk, spread, windowOpen: winOpen,
+            boundaryDev: boundary.dev, boundaryThreshold: boundary.threshold } });
       }
     }
   };
@@ -1355,7 +1403,7 @@ async function tickInner() {
     const w7 = tf => { const x = sigState.windows[tf]?.s7; return x
       ? `S7 ${tf} ${x.favSide ? '热门' + x.favSide + ' ' + x.favAsk.toFixed(3) : '无盘口'} 价差${x.spread == null ? '—' : x.spread.toFixed(3)} 剩${x.remaining}s${x.ready ? ' 条件齐' : ' 缺:' + x.missing.join('/')}`
       : `S7 ${tf} 无数据`; };
-    say(`信号 现价${spot.toFixed(0)} σ分位${vol.percentile?.toFixed(0)} 相对量${vol.relVol?.toFixed(2)} | ${w('5m')} | ${w('15m')} | ${w7('5m')} | ${w7('15m')}`);
+    say(`信号 现价${spot.toFixed(0)} TWAP60 ${tw.value.toFixed(0)} σ分位${vol.percentile?.toFixed(0)} 相对量${vol.relVol?.toFixed(2)} | ${w('5m')} | ${w('15m')} | ${w7('5m')} | ${w7('15m')}`);
   }
   if (LIVE && signerAddress && Date.now() - lastBalanceAt >= 30000) {
     lastBalanceAt = Date.now();
