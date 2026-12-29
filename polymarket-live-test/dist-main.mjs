@@ -1,4 +1,4 @@
-import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.29-poly-s7only-2";
+var VERSION3 = "v2026.12.29-poly-s7only-3";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118082,16 +118082,21 @@ var C = {
   tailLow: 0.15,
   tailHigh: 0.85,
   s4: { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.8, minWindowAgeSec: 60, minRemainingSec: 60 },
-  s7: { bucketSec: 120, bucketToleranceSec: 90, priceLow: 0.6, priceHigh: 0.65, maxSpread: 0.02, volPercentileMax: 80 },
+  s7: { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.6, priceHigh: 0.7, maxSpread: 0.02, volPercentileMax: 80 },
   ...cfg
 };
 C.s4 = { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.8, minWindowAgeSec: 60, minRemainingSec: 60, ...cfg.s4 || {} };
-C.s7 = { bucketSec: 120, bucketToleranceSec: 90, priceLow: 0.6, priceHigh: 0.65, maxSpread: 0.02, volPercentileMax: 80, ...cfg.s7 || {} };
+C.s7 = { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.6, priceHigh: 0.7, maxSpread: 0.02, volPercentileMax: 80, ...cfg.s7 || {} };
 C.tickMs = 1e3;
 C.sharesPerOrder = 5;
 C.stopLossU = 999;
 C.dailyLossLimitU = 999;
-C.s7.priceHigh = 0.65;
+C.s7.priceLow = 0.6;
+C.s7.priceHigh = 0.7;
+C.s7.bucketSec = 120;
+C.s7.bucketToleranceSec = 30;
+C.s7.maxSpread = 0.02;
+C.s7.volPercentileMax = 80;
 https2.globalAgent = new https2.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
 http4.globalAgent = new http4.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
 var logDir = path.join(ROOT, "logs");
@@ -118556,7 +118561,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
     }
     return;
   }
-  const limitPad = strategy === "S7" ? 0.01 : 0.03;
+  const limitPad = 0.03;
   const limitPrice = Math.min(Math.round((ask + limitPad) * 100) / 100, priceCap);
   const estCostU = limitPrice * C.sharesPerOrder * 1.02;
   const risk = riskCheck(estCostU);
@@ -119049,7 +119054,7 @@ async function load(){
     document.getElementById('signals').innerHTML=sg?('<b>\u4FE1\u53F7\u72B6\u6001</b> \u73B0\u4EF7 '+fmt(sg.spot,0)+' \xB7 \u03C3\u5206\u4F4D '+fmt(sg.volPercentile,0)+'\uFF08S4\u9700\u226570\uFF0CS7\u9700\u226480\uFF09\xB7 \u76F8\u5BF9\u91CF '+fmt(sg.relVol)+'\uFF08S4\u9700\u22651.5\uFF09'+
       ['5m','15m'].map(tf=>{const x=sg.windows&&sg.windows[tf];if(!x)return '<br>'+tf+' \u7A97\u53E3\u4FE1\u53F7\u52A0\u8F7D\u4E2D\u2026\uFF08\u7B49\u4E0B\u4E00\u8F6E\u8BC4\u4F30\uFF09';if(x.error)return '<br>'+tf+' \u7A97\u53E3\u4FE1\u53F7'+(x.error==='\u8BC4\u4F30\u4E2D'?'\u8BC4\u4F30\u4E2D\u2026':'\u5E02\u573A\u6570\u636E\u6682\u65F6\u65E0\uFF08'+x.error+'\uFF09\uFF0C\u81EA\u52A8\u91CD\u8BD5\u4E2D\uFF0C\u672C\u8F6E\u4E0D\u4E0B\u5355')+' \xB7 \u5269'+x.remaining+'\u79D2';const y=x.s7;
         return '<br>'+tf+' \u7A97\u53E3\u533A\u95F4['+fmt(x.rangeLow,0)+', '+fmt(x.rangeHigh,0)+'] '+(x.breakout?'\u5DF2\u7A81\u7834'+x.breakout:'\u672A\u7A81\u7834')+' \xB7 Up\u5356\u4E00 '+fmt(x.upAsk,2)+' Down\u5356\u4E00 '+fmt(x.downAsk,2)+' \xB7 \u5269'+x.remaining+'\u79D2'+(x.s4Missing.length?' \xB7 S4\u8FD8\u7F3A\uFF1A'+x.s4Missing.join('\u3001'):' \xB7 <span class="pos">S4\u6761\u4EF6\u9F50</span>')+
-        (y?'<br>&nbsp;&nbsp;S7 '+tf+'\uFF1A\u70ED\u95E8 '+(y.favSide||'\u2014')+' \u5356\u4E00 '+fmt(y.favAsk,3)+' \xB7 \u4EF7\u5DEE '+fmt(y.spread,3)+' \xB7 \u5269'+y.remaining+'\u79D2 \xB7 \u03C3\u5206\u4F4D '+fmt(y.volPercentile,0)+' \xB7 '+(y.inBand?'<span class="pos">\u57280.60\u20130.65\u5E26\u5185</span>':'\u4E0D\u57280.60\u20130.65\u5E26\u5185')+(y.ready?' \xB7 <span class="pos">S7\u6761\u4EF6\u9F50</span>':' \xB7 S7\u8FD8\u7F3A\uFF1A'+y.missing.join('\u3001')):'')}).join('')):'\u4FE1\u53F7\u52A0\u8F7D\u4E2D\u2026';
+        (y?'<br>&nbsp;&nbsp;S7 '+tf+'\uFF1A\u70ED\u95E8 '+(y.favSide||'\u2014')+' \u5356\u4E00 '+fmt(y.favAsk,3)+' \xB7 \u4EF7\u5DEE '+fmt(y.spread,3)+' \xB7 \u5269'+y.remaining+'\u79D2 \xB7 \u03C3\u5206\u4F4D '+fmt(y.volPercentile,0)+' \xB7 '+(y.inBand?'<span class="pos">\u57280.60\u20130.70\u5E26\u5185</span>':'\u4E0D\u57280.60\u20130.70\u5E26\u5185')+(y.ready?' \xB7 <span class="pos">S7\u6761\u4EF6\u9F50</span>':' \xB7 S7\u8FD8\u7F3A\uFF1A'+y.missing.join('\u3001')):'')}).join('')):'\u4FE1\u53F7\u52A0\u8F7D\u4E2D\u2026';
     document.getElementById('rows').innerHTML=d.orders.map(o=>'<tr><td>'+tm(o.decidedAt)+'</td><td>'+o.strategy+'</td><td>'+o.market+'</td><td>'+o.side+'</td><td>'+fmt(o.decisionAsk,3)+'</td><td>'+fmt(o.avgPrice,3)+'</td><td>'+fmt(o.shares,2)+'</td><td>'+fmt(o.fee,3)+'</td><td>'+o.status+'</td><td>'+(o.outcome||'\u2014')+'</td><td class="'+cls(o.pnl)+'">'+(o.pnl==null?'\u2014':fmt(o.pnl))+'</td></tr>').join('')||'<tr><td colspan="11">\u6682\u65E0\u8BA2\u5355</td></tr>';
   }catch(e){document.getElementById('mode').textContent='\uFF08\u8FDE\u63A5\u4E2D\u65AD\uFF0C\u7A0B\u5E8F\u53EF\u80FD\u5DF2\u505C\uFF09'}
 }
