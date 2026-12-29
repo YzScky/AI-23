@@ -15,7 +15,7 @@ import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '2026.12.29-3';
+const VERSION = '2026.12.29-4';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = new Set(process.argv.slice(2));
 const LIVE = argv.has('--live');
@@ -567,13 +567,25 @@ async function bindReferral() {
   if (state.referralBound === code) { say(`邀请码 ${code} 已绑定（本地记录），跳过`); return; }
   try {
     const token = await ensureJwt();
-    const r = await fetchJson(`${API}/v1/account/referral`, { method: 'POST', headers: apiHeaders(token), timeoutMs: 8000,
-      body: { data: { referralCode: code } } });
-    const msg = JSON.stringify(r.data || {}).slice(0, 200);
-    if (r.ok || /already|bound|exist/i.test(msg)) {
-      state.referralBound = code; saveState();
-      say(`邀请码 ${code} 绑定${r.ok ? '成功' : '已存在'}：${msg}`);
-    } else say(`邀请码 ${code} 绑定未成功（不影响交易）：HTTP ${r.status ?? ''} ${r.error || msg}`);
+    // 官方 schema: SetReferralRequest{data:SetReferralData{referralCode}}；
+    // 若服务端解析报错，依次重试其它形状（解析失败不会绑定成功，重试安全）
+    const shapes = [
+      { data: { referralCode: code } },
+      { data: { code } },
+      { referralCode: code },
+    ];
+    for (const body of shapes) {
+      say(`邀请码绑定请求 v${VERSION} POST /v1/account/referral body=${JSON.stringify(body)}`);
+      const r = await fetchJson(`${API}/v1/account/referral`, { method: 'POST', headers: apiHeaders(token), timeoutMs: 8000, body });
+      const msg = JSON.stringify(r.data || {}).slice(0, 200);
+      if (r.ok || /already|bound|exist/i.test(msg)) {
+        state.referralBound = code; saveState();
+        say(`邀请码 ${code} 绑定${r.ok ? '成功' : '已存在'}：${msg}`);
+        return;
+      }
+      say(`邀请码 ${code} 绑定未成功（不影响交易）：HTTP ${r.status ?? ''} ${r.error || msg}`);
+      if (!/parse|SetReferral/i.test(`${r.error || ''} ${msg}`)) return; // 非解析错误不重试
+    }
   } catch (e) { say(`邀请码绑定异常（不影响交易）：${e.message}`); }
 }
 function loadPriv() {
