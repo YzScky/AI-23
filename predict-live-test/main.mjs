@@ -15,7 +15,7 @@ import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '2026.12.29-2';
+const VERSION = '2026.12.29-3';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = new Set(process.argv.slice(2));
 const LIVE = argv.has('--live');
@@ -568,7 +568,7 @@ async function bindReferral() {
   try {
     const token = await ensureJwt();
     const r = await fetchJson(`${API}/v1/account/referral`, { method: 'POST', headers: apiHeaders(token), timeoutMs: 8000,
-      body: { referralCode: code } });
+      body: { data: { referralCode: code } } });
     const msg = JSON.stringify(r.data || {}).slice(0, 200);
     if (r.ok || /already|bound|exist/i.test(msg)) {
       state.referralBound = code; saveState();
