@@ -15,7 +15,7 @@ import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '2026.12.29-4';
+const VERSION = '2026.12.29-5';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = new Set(process.argv.slice(2));
 const LIVE = argv.has('--live');
@@ -427,11 +427,16 @@ async function usdtBalance(address) {
   const data = '0x' + selector('balanceOf(address)') + addrWord(address).toString('hex');
   return Number(BigInt(await rpc('eth_call', [{ to: USDT, data }, 'latest']))) / 1e18;
 }
-async function usdtAllowance(owner, spender) {
+const MAX_UINT256 = (1n << 256n) - 1n; // 无限授权额度
+async function usdtAllowanceRaw(owner, spender) {
   const data = '0x' + selector('allowance(address,address)') +
     addrWord(owner).toString('hex') + addrWord(spender).toString('hex');
-  return Number(BigInt(await rpc('eth_call', [{ to: USDT, data }, 'latest']))) / 1e18;
+  return BigInt(await rpc('eth_call', [{ to: USDT, data }, 'latest']));
 }
+async function usdtAllowance(owner, spender) {
+  return Number(await usdtAllowanceRaw(owner, spender)) / 1e18;
+}
+const fmtAllowance = raw => raw >= MAX_UINT256 / 2n ? '无限' : `${(Number(raw) / 1e18).toFixed(2)}U`;
 function rlpEncode(item) {
   if (Array.isArray(item)) {
     const payload = Buffer.concat(item.map(rlpEncode));
@@ -448,24 +453,74 @@ function rlpLength(len, offset) {
   return Buffer.concat([Buffer.from([offset + 55 + lenBuf.length]), lenBuf]);
 }
 const intBuf = v => { if (v === 0n) return Buffer.alloc(0); let h = v.toString(16); if (h.length % 2) h = '0' + h; return Buffer.from(h, 'hex'); };
-async function approveUsdt(priv, address, spender, amountU) {
-  const nonce = BigInt(await rpc('eth_getTransactionCount', [address, 'pending']));
-  const gasPrice = BigInt(await rpc('eth_gasPrice', []));
+// 无限授权（max uint256）：一次授权，之后下单不再消耗额度、不用重复授权。
+async function approveUsdt(priv, address, spender, amountRaw = MAX_UINT256) {
   const data = Buffer.from(selector('approve(address,uint256)') +
-    addrWord(spender).toString('hex') + word(BigInt(Math.round(amountU * 1e6)) * 10n ** 12n).toString('hex'), 'hex');
+    addrWord(spender).toString('hex') + word(amountRaw).toString('hex'), 'hex');
   let gasLimit = 100000n;
   try {
     const est = BigInt(await rpc('eth_estimateGas', [{ from: address, to: USDT, data: '0x' + data.toString('hex') }]));
     gasLimit = est * 13n / 10n + 5000n;
     if (gasLimit < 60000n) gasLimit = 60000n;
-  } catch {}
+  } catch (e) {
+    // 个别 USDT 实现要求先把非零额度清零再改新值：清零后重试无限授权
+    if (amountRaw !== 0n) {
+      say(`授权模拟失败（${e.message}），先清零额度再重试…`);
+      await approveUsdt(priv, address, spender, 0n);
+      return approveUsdt(priv, address, spender, amountRaw);
+    }
+    throw e;
+  }
+  const nonce = BigInt(await rpc('eth_getTransactionCount', [address, 'pending']));
+  const gasPrice = BigInt(await rpc('eth_gasPrice', []));
   const tx = [intBuf(nonce), intBuf(gasPrice), intBuf(gasLimit),
     Buffer.from(USDT.slice(2), 'hex'), Buffer.alloc(0), data, intBuf(56n), Buffer.alloc(0), Buffer.alloc(0)];
   const sig = signHash(priv, keccak256(rlpEncode(tx)));
   const r = BigInt('0x' + sig.slice(2, 66)), s = BigInt('0x' + sig.slice(66, 130));
   const v = BigInt(parseInt(sig.slice(130), 16) - 27) + 56n * 2n + 35n;
   const signed = '0x' + rlpEncode([tx[0], tx[1], tx[2], tx[3], tx[4], tx[5], intBuf(v), intBuf(r), intBuf(s)]).toString('hex');
-  return rpc('eth_sendRawTransaction', [signed]);
+  const hash = await rpc('eth_sendRawTransaction', [signed]);
+  // 等回执确认成功才算授权完成（BSC 出块快，最多等约 60 秒）
+  for (let i = 0; i < 30; i++) {
+    await new Promise(res => setTimeout(res, 2000));
+    const receipt = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (receipt) {
+      if (receipt.status === '0x1') return hash;
+      throw new Error(`授权交易链上执行失败（revert）：${hash}`);
+    }
+  }
+  say(`授权交易已发送但回执未确认：${hash}（稍后看 BSC 浏览器）`);
+  return hash;
+}
+// 检查某 Exchange 的 USDT 授权：已是无限则跳过；不足则无限授权一次。
+// askConfirm=true 时先问用户（--approve-usdt 手动模式）；实盘启动时自动授权（用户已决定无限授权）。
+async function ensureUnlimitedAllowance(exchange, protocol, askConfirm) {
+  const raw = await usdtAllowanceRaw(signerAddress, exchange);
+  say(`${protocol} Exchange ${exchange} 当前 USDT 授权额度 ${fmtAllowance(raw)}`);
+  if (raw >= MAX_UINT256 / 2n) { say('已是无限授权，不用重复授权'); return true; }
+  if (askConfirm) {
+    const ans = await promptLine(`无限授权 USDT 给 ${exchange}？输入「确认授权」继续，其他任意输入退出: `);
+    if (ans !== '确认授权') { say('已退出，没有授权。'); return false; }
+  } else {
+    say('授权额度不足，自动无限授权（需少量 BNB 交 gas）…');
+  }
+  const txHash = await approveUsdt(priv, signerAddress, exchange);
+  const after = await usdtAllowanceRaw(signerAddress, exchange).catch(() => null);
+  say(`无限授权完成：${txHash}${after != null ? `，当前额度 ${fmtAllowance(after)}` : ''}`);
+  logEvent('approve', { exchange, protocol, amountU: 'unlimited', txHash });
+  return true;
+}
+// 全部已知 Exchange（4 个 LEGACY + 1 个 PREDICT）一次无限授权，之后永不重复。
+async function ensureAllAllowances(askConfirm) {
+  const targets = [
+    ...Object.values(EXCHANGE_LEGACY).map(a => [a, 'LEGACY']),
+    [EXCHANGE_PREDICT, 'PREDICT'],
+  ];
+  for (const [exchange, protocol] of targets) {
+    const ok = await ensureUnlimitedAllowance(exchange, protocol, askConfirm);
+    if (!ok) return false;
+  }
+  return true;
 }
 
 // ---------- 链上交易（赎回等） ----------
@@ -619,6 +674,9 @@ async function initLive() {
   try { balAfter = await usdtBalance(signerAddress); dash.balanceU = balAfter; dash.balanceAt = Date.now();
     say(`清理/赎回后 BSC USDT 余额 ${balAfter.toFixed(2)}U`); } catch {}
   if (balAfter < 3) throw new Error(`USDT 余额只有 ${balAfter.toFixed(2)}U，先充 20U BSC USDT 再跑`);
+  // 启动检查 USDT 授权：不足自动无限授权一次（需少量 BNB），之后下单不再消耗额度
+  try { await ensureAllAllowances(false); }
+  catch (e) { say(`启动授权检查/无限授权异常（下单可能因额度不足失败）：${e.message}`); }
   logEvent('live_init', { signer: signerAddress, balanceU: bal, bnb });
 }
 
@@ -912,7 +970,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, market, bookSide, p
     say(`下单失败 ${strategy} ${tf}：${rec.error}（连续失败 ${consecutiveApiFails}）`);
     logEvent('live_order_error', rec);
     if (/allowance|insufficient/i.test(rec.error))
-      say('提示：多半是 USDT 未授权给 Exchange。停程序后跑 --approve-usdt 授权一次（需少量 BNB）。');
+      say('提示：多半是 USDT 授权额度不足。重启程序会自动无限授权，或停程序后跑 --approve-usdt（需少量 BNB）。');
     if (consecutiveApiFails >= C.maxConsecutiveApiFails) {
       state.halted = `连续 API 失败 ${consecutiveApiFails} 次，停机`;
       saveState(); say(state.halted);
@@ -1409,28 +1467,8 @@ async function main() {
   if (APPROVE) {
     if (!API_KEY) throw new Error('.env 缺 PREDICT_API_KEY');
     loadPriv();
-    const nowSec = Math.floor(Date.now() / 1000);
-    const targets = new Map();
-    for (const tf of ['5m', '15m']) {
-      const sec = tf === '5m' ? 300 : 900;
-      const ev = await fetchWindowMarket(tf, Math.floor(nowSec / sec) * sec);
-      if (!ev.ok) { say(`${tf} 市场抓取失败：${ev.error}`); continue; }
-      const m = ev.data;
-      const exchange = m.protocol === 'PREDICT' ? EXCHANGE_PREDICT
-        : EXCHANGE_LEGACY[`${m.isNegRisk}:${m.isYieldBearing}`];
-      targets.set(exchange, m.protocol);
-      say(`${tf} 市场 ${m.marketId} 协议 ${m.protocol} Exchange ${exchange}`);
-    }
-    for (const [exchange, protocol] of targets) {
-      const allowance = await usdtAllowance(signerAddress, exchange);
-      say(`${protocol} Exchange 当前 USDT 授权额度 ${allowance.toFixed(2)}U`);
-      if (allowance >= C.capitalCapU) { say('授权已足够，不用重复授权'); continue; }
-      const ans = await promptLine(`授权 ${C.capitalCapU}U USDT 给 ${exchange}？输入「确认授权」继续，其他任意输入退出: `);
-      if (ans !== '确认授权') { say('已退出，没有授权。'); return; }
-      const txHash = await approveUsdt(priv, signerAddress, exchange, C.capitalCapU);
-      say(`授权交易已发送：${txHash}（等几秒在 BSC 浏览器确认成功后再跑实盘）`);
-      logEvent('approve', { exchange, protocol, amountU: C.capitalCapU, txHash });
-    }
+    say(`签名钱包 ${signerAddress}，给全部 Exchange 无限授权 USDT（一次授权，之后不用再授权）`);
+    await ensureAllAllowances(true);
     return;
   }
   say(`Predict.fun v${VERSION} ${S7_ONLY ? '只跑S7（S4已关闭）' : 'S4+S7'} ${LIVE ? '实盘' : 'dry-run（只模拟不下单）'}模式`);
