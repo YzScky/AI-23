@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.29-poly-s7only-3";
+var VERSION3 = "v2026.12.29-poly-s7only-4";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118093,8 +118093,8 @@ C.stopLossU = 999;
 C.dailyLossLimitU = 999;
 C.s7.priceLow = 0.6;
 C.s7.priceHigh = 0.7;
-C.s7.bucketSec = 120;
-C.s7.bucketToleranceSec = 30;
+C.s7.bucketSec = 93;
+C.s7.bucketToleranceSec = 3;
 C.s7.maxSpread = 0.02;
 C.s7.volPercentileMax = 80;
 https2.globalAgent = new https2.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
@@ -118327,6 +118327,7 @@ try {
 }
 var saveState = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 var orderedKeys = new Set(state.orders.map((o) => `${o.strategy}:${o.tf}:${o.windowStart}`));
+var s7EvaluatedKeys = /* @__PURE__ */ new Set();
 var consecutiveApiFails = 0;
 var consecutiveSkips = 0;
 var dash = { startedAt: Date.now(), lastTickAt: null, balanceU: null, balanceAt: null, balanceRefreshing: false, signals: null };
@@ -118849,7 +118850,7 @@ async function tickInner() {
       vol.percentile == null ? "\u03C3\u5206\u4F4D\u65E0\u6570\u636E" : vol.percentile > C.s7.volPercentileMax ? `\u03C3\u5206\u4F4D${vol.percentile.toFixed(0)}>${C.s7.volPercentileMax}` : null,
       s7FavAsk == null ? "\u76D8\u53E3\u65E0\u6570\u636E" : s7FavAsk < C.s7.priceLow ? `\u70ED\u95E8\u4EF7${s7FavAsk.toFixed(3)}<${C.s7.priceLow.toFixed(2)}\u4E0D\u5728\u5E26\u5185` : s7FavAsk > C.s7.priceHigh ? `\u70ED\u95E8\u4EF7${s7FavAsk.toFixed(3)}>${C.s7.priceHigh.toFixed(2)}\u4E0D\u5728\u5E26\u5185` : null,
       s7FavAsk != null && s7Spread == null ? "\u4EF7\u5DEE\u65E0\u6570\u636E" : s7Spread != null && s7Spread > C.s7.maxSpread ? `\u4EF7\u5DEE${s7Spread.toFixed(3)}>${C.s7.maxSpread.toFixed(2)}` : null,
-      orderedKeys.has(`S7:${tf}:${windowStart}`) ? "\u672C\u7A97\u53E3\u5DF2\u4E0B\u5355" : null
+      orderedKeys.has(`S7:${tf}:${windowStart}`) ? "\u672C\u7A97\u53E3\u5DF2\u4E0B\u5355" : s7EvaluatedKeys.has(`${tf}:${windowStart}`) ? "\u672C\u7A97\u53E3\u6162\u8282\u594F\u8BC4\u4F30\u70B9\u5DF2\u8FC7\uFF0C\u4E0D\u518D\u91CD\u8BD5" : null
     ].filter(Boolean);
     const s7State = {
       favSide: s7FavSide,
@@ -118898,24 +118899,29 @@ async function tickInner() {
         signals: { ...signals, breakout: br.side, rangeHigh: br.high, rangeLow: br.low }
       });
     }
-    if (remaining <= C.s7.bucketSec && remaining > C.s7.bucketSec - C.s7.bucketToleranceSec && vol.percentile != null && vol.percentile <= C.s7.volPercentileMax && upBook?.bestAsk != null && downBook?.bestAsk != null) {
-      const favSide = upBook.bestAsk >= downBook.bestAsk ? "Up" : "Down";
-      const favBook = favSide === "Up" ? upBook : downBook;
-      const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
-      if (favBook.bestAsk >= C.s7.priceLow && favBook.bestAsk <= C.s7.priceHigh && spread3 != null && spread3 <= C.s7.maxSpread) {
-        await enqueueOrder({
-          strategy: "S7",
-          tf,
-          windowStart,
-          side: favSide,
-          tickStartedAt,
-          positionId: favSide === "Up" ? ev.data.upPosition : ev.data.downPosition,
-          marketVersion: ev.data.marketVersion,
-          token: favSide === "Up" ? ev.data.upToken : ev.data.downToken,
-          book: favBook,
-          priceCap: C.s7.priceHigh,
-          signals: { ...signals, favAsk: favBook.bestAsk, spread: spread3 }
-        });
+    const s7EvalKey = `${tf}:${windowStart}`;
+    if (remaining <= C.s7.bucketSec && remaining > C.s7.bucketSec - C.s7.bucketToleranceSec && !s7EvaluatedKeys.has(s7EvalKey)) {
+      s7EvaluatedKeys.add(s7EvalKey);
+      say(`S7 ${tf} \u6162\u8282\u594F\u8BC4\u4F30\u70B9\uFF08\u5269${remaining}s\uFF0C\u5BF9\u9F50\u6A21\u62DFS7\uFF09\uFF1A\u70ED\u95E8${s7FavSide || "\u65E0\u76D8\u53E3"} ${s7FavAsk == null ? "" : s7FavAsk.toFixed(3)} \u03C3\u5206\u4F4D${vol.percentile?.toFixed(0)}${s7Missing.length ? " \u7F3A:" + s7Missing.join("/") : " \u6761\u4EF6\u9F50"}`);
+      if (vol.percentile != null && vol.percentile <= C.s7.volPercentileMax && upBook?.bestAsk != null && downBook?.bestAsk != null) {
+        const favSide = upBook.bestAsk >= downBook.bestAsk ? "Up" : "Down";
+        const favBook = favSide === "Up" ? upBook : downBook;
+        const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
+        if (favBook.bestAsk >= C.s7.priceLow && favBook.bestAsk <= C.s7.priceHigh && spread3 != null && spread3 <= C.s7.maxSpread) {
+          await enqueueOrder({
+            strategy: "S7",
+            tf,
+            windowStart,
+            side: favSide,
+            tickStartedAt,
+            positionId: favSide === "Up" ? ev.data.upPosition : ev.data.downPosition,
+            marketVersion: ev.data.marketVersion,
+            token: favSide === "Up" ? ev.data.upToken : ev.data.downToken,
+            book: favBook,
+            priceCap: C.s7.priceHigh,
+            signals: { ...signals, favAsk: favBook.bestAsk, spread: spread3 }
+          });
+        }
       }
     }
   };
@@ -119103,7 +119109,7 @@ async function main() {
     say("\u5355\u8F6E\u8BC4\u4F30\u5B8C\u6210\u3002");
     return;
   }
-  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\uFF08\u5FEB\u8282\u594F\uFF0CS7 \u5269 120 \u79D2\u5185\u89E6\u53D1\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
+  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1AS7 \u6162\u8282\u594F\u5BF9\u9F50\u6A21\u62DFS7\uFF08\u6BCF\u7A97\u53E3\u5269\u7EA693\u79D2\u8BC4\u4F30\u4E00\u6B21\uFF0C\u4E0D\u91CD\u8BD5\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
   setInterval(() => tick().catch((e) => say("tick \u5F02\u5E38", e.message)), C.tickMs);
 }
 main().catch((e) => {
