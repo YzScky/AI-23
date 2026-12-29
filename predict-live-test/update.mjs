@@ -10,7 +10,13 @@ const BASE = (process.env.UPDATE_BASE ||
   'https://raw.githubusercontent.com/YzScky/AI-23/main/predict-live-test/').replace(/\/?$/, '/');
 
 async function get(url) {
-  const r = await fetch(url, { headers: { 'cache-control': 'no-cache' } });
+  // raw.githubusercontent.com caches up to 5 min (max-age=300) and ignores
+  // no-cache headers, so bust the cache with a unique query param.
+  const bust = `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  const r = await fetch(bust, {
+    headers: { 'cache-control': 'no-cache, no-store', pragma: 'no-cache' },
+    cache: 'no-store',
+  });
   if (!r.ok) throw new Error(`${url} HTTP ${r.status}`);
   return Buffer.from(await r.arrayBuffer());
 }
