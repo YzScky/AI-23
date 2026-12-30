@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);
+import {createRequire} from 'module';const require=createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.30-poly-s7only-8";
+var VERSION3 = "v2026.12.30-poly-s7only-9";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118160,12 +118160,13 @@ async function refreshKlines(limit = 1e3) {
   }
 }
 async function fetchKlines1m() {
-  if (klinesCache) {
-    if (Date.now() - klinesCache.at >= 1e4) refreshKlines().catch(() => {
-    });
+  if (klinesCache && Date.now() - klinesCache.at < 1e4) {
     return { ok: true, data: klinesCache.candles, at: klinesCache.at, cached: true };
   }
-  return refreshKlines();
+  const r = await refreshKlines();
+  if (r.ok) return r;
+  if (klinesCache) return { ok: true, data: klinesCache.candles, at: klinesCache.at, cached: true };
+  return r;
 }
 async function fetchSpot() {
   const r = await fetchBinance("/api/v3/ticker/price?symbol=BTCUSDT", 3e3);
