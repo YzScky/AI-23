@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.30-poly-s7only-11";
+var VERSION3 = "v2026.12.30-poly-s7only-12";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118094,7 +118094,7 @@ C.dailyLossLimitU = 999;
 C.s7.priceLow = 0.6;
 C.s7.priceHigh = 0.7;
 C.s7.bucketSec = 120;
-C.s7.bucketToleranceSec = 90;
+C.s7.bucketToleranceSec = 30;
 C.s7.maxSpread = 0.02;
 C.s7.volPercentileMax = 80;
 https2.globalAgent = new https2.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
@@ -118569,8 +118569,8 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
     }
     return;
   }
-  const limitPad = 0.03;
-  const limitPrice = Math.min(Math.round((ask + limitPad) * 100) / 100, priceCap);
+  const limitFor = (a) => strategy === "S7" ? priceCap : Math.min(Math.round((a + 0.03) * 100) / 100, priceCap);
+  const limitPrice = limitFor(ask);
   const estCostU = limitPrice * C.sharesPerOrder * 1.02;
   const risk = riskCheck(estCostU);
   const base2 = {
@@ -118631,7 +118631,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
       logEvent("live_order", rec2);
       return;
     }
-    let freshLimit = Math.min(Math.round((freshAsk + limitPad) * 100) / 100, priceCap);
+    let freshLimit = limitFor(freshAsk);
     const bookAgeMs = Date.now() - freshR.at;
     const pre = await preSignPromise;
     if (!pre.ok) throw pre.e;
@@ -118673,7 +118673,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
       const retryAsk = retryBook.ok ? retryBook.data.bestAsk : null;
       if (retryAsk != null && retryAsk >= C.tailLow && retryAsk <= priceCap) {
         freshAsk = retryAsk;
-        freshLimit = Math.min(Math.round((retryAsk + limitPad) * 100) / 100, priceCap);
+        freshLimit = limitFor(retryAsk);
         signedInfo = await signOrder({ ...orderBase, tickSize: retryBook.data.tickSize || orderBase.tickSize, limitPrice: freshLimit }, usedVersion);
         timing.signMs += signedInfo.signMs;
         ({ resp, postMs } = await postSigned(signedInfo));
@@ -119185,7 +119185,7 @@ async function main() {
     say("\u5355\u8F6E\u8BC4\u4F30\u5B8C\u6210\u3002");
     return;
   }
-  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\u4E00\u6B21\uFF08S7 \u5269 120 \u79D2\u5185\u89E6\u53D1\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
+  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\u4E00\u6B21\uFF08S7 \u5269 120-90 \u79D2\u89E6\u53D1\uFF0C\u9650\u4EF7\u56FA\u5B9A 0.70\uFF0C\u8DDF\u6A21\u62DF S7fr \u4E00\u81F4\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
   setInterval(() => tick().catch((e) => say("tick \u5F02\u5E38", e.message)), C.tickMs);
 }
 main().catch((e) => {
