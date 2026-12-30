@@ -1,4 +1,4 @@
-import {createRequire} from 'module';const require=createRequire(import.meta.url);
+import {createRequire} from 'node:module';const require=createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.30-poly-s7only-10";
+var VERSION3 = "v2026.12.30-poly-s7only-11";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118087,7 +118087,7 @@ var C = {
 };
 C.s4 = { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.8, minWindowAgeSec: 60, minRemainingSec: 60, ...cfg.s4 || {} };
 C.s7 = { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.6, priceHigh: 0.7, maxSpread: 0.02, volPercentileMax: 80, ...cfg.s7 || {} };
-C.tickMs = 6e4;
+C.tickMs = 1e3;
 C.sharesPerOrder = 5;
 C.stopLossU = 999;
 C.dailyLossLimitU = 999;
@@ -119185,7 +119185,7 @@ async function main() {
     say("\u5355\u8F6E\u8BC4\u4F30\u5B8C\u6210\u3002");
     return;
   }
-  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u5206\u949F\u8BC4\u4F30\u4E00\u6B21\uFF08\u5BF9\u9F50\u6A21\u62DF\u76D8\uFF0CS7 \u5269 120 \u79D2\u5185\u89E6\u53D1\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
+  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\u4E00\u6B21\uFF08S7 \u5269 120 \u79D2\u5185\u89E6\u53D1\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
   setInterval(() => tick().catch((e) => say("tick \u5F02\u5E38", e.message)), C.tickMs);
 }
 main().catch((e) => {
