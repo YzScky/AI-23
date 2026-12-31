@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2026.12.31-poly-s13s7fr-1";
+var VERSION3 = "v2026.12.31-poly-s13s7br-1";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118082,23 +118082,23 @@ var C = {
   tailLow: 0.15,
   tailHigh: 0.85,
   s4: { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.8, minWindowAgeSec: 60, minRemainingSec: 60 },
-  s7: { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.6, priceHigh: 0.7, maxSpread: 0.02, volPercentileMax: 80 },
+  s7: { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.55, priceHigh: 0.65, maxSpread: 0.02, volPercentileMax: 80 },
   ...cfg
 };
 C.s4 = { volPercentileMin: 70, relVolMin: 1.5, priceCap: 0.8, minWindowAgeSec: 60, minRemainingSec: 60, ...cfg.s4 || {} };
-C.s7 = { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.6, priceHigh: 0.7, maxSpread: 0.02, volPercentileMax: 80, ...cfg.s7 || {} };
+C.s7 = { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.55, priceHigh: 0.65, maxSpread: 0.02, volPercentileMax: 80, ...cfg.s7 || {} };
 C.tickMs = 1e3;
 C.sharesPerOrder = 5;
 C.stopLossU = 999;
 C.dailyLossLimitU = 999;
-C.s7.priceLow = 0.6;
-C.s7.priceHigh = 0.7;
+C.s7.priceLow = 0.55;
+C.s7.priceHigh = 0.65;
 C.s7.bucketSec = 120;
 C.s7.bucketToleranceSec = 30;
 C.s7.maxSpread = 0.02;
 C.s7.volPercentileMax = 80;
 C.s13 = { bucketSec: 300, bucketToleranceSec: 30, priceLow: 0.8, priceHigh: 0.9, maxSpread: 0.02 };
-C.s38 = { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.6, priceHigh: 0.7, maxSpread: 0.02, volPercentileMax: 80 };
+C.s38 = { bucketSec: 120, bucketToleranceSec: 30, priceLow: 0.55, priceHigh: 0.65, maxSpread: 0.02, volPercentileMax: 80 };
 https2.globalAgent = new https2.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
 http4.globalAgent = new http4.Agent({ keepAlive: true, keepAliveMsecs: 1e4, maxSockets: 16 });
 var logDir = path.join(ROOT, "logs");
@@ -118571,7 +118571,7 @@ async function maybeOrder({ strategy, tf, windowStart, side, token, positionId, 
     }
     return;
   }
-  const limitFor = (a) => strategy === "S7" || strategy === "S13r" || strategy === "S7fr" ? priceCap : Math.min(Math.round((a + 0.03) * 100) / 100, priceCap);
+  const limitFor = (a) => strategy === "S7" || strategy === "S13r" || strategy === "S7br" ? priceCap : Math.min(Math.round((a + 0.03) * 100) / 100, priceCap);
   const limitPrice = limitFor(ask);
   const estCostU = limitPrice * C.sharesPerOrder * 1.02;
   const risk = riskCheck(estCostU);
@@ -118975,7 +118975,7 @@ async function tickInner() {
       const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
       if (spread3 != null && spread3 <= C.s38.maxSpread && favBook.bestAsk >= C.s38.priceLow && favBook.bestAsk <= C.s38.priceHigh) {
         await enqueueOrder({
-          strategy: "S7fr",
+          strategy: "S7br",
           tf,
           windowStart,
           side: favSide,
@@ -119123,16 +119123,16 @@ function dashState() {
       today: todaySummary(state.orders),
       todayS13r: todaySummary(state.orders.filter((o) => o.strategy === "S13r")),
       todayS19r: todaySummary(state.orders.filter((o) => o.strategy === "S19r")),
-      todayS7fr: todaySummary(state.orders.filter((o) => o.strategy === "S7fr")),
+      todayS7br: todaySummary(state.orders.filter((o) => o.strategy === "S7br")),
       S13r: summarize(state.orders.filter((o) => o.strategy === "S13r")),
       S19r: summarize(state.orders.filter((o) => o.strategy === "S19r")),
-      S7fr: summarize(state.orders.filter((o) => o.strategy === "S7fr"))
+      S7br: summarize(state.orders.filter((o) => o.strategy === "S7br"))
     },
     orders
   };
 }
 var DASH_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>S13r+S7fr \u5B9E\u76D8\u770B\u677F</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>S13r+S7br \u5B9E\u76D8\u770B\u677F</title>
 <style>
 body{background:#0f1115;color:#e8eaed;font-family:-apple-system,"PingFang SC",sans-serif;margin:0;padding:16px}
 h1{font-size:20px;margin:0 0 12px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
@@ -119146,7 +119146,7 @@ th{color:#9aa3b2;font-weight:500}td:first-child,th:first-child{text-align:left}
 .wrap{overflow-x:auto;background:#151923;border:1px solid #242a35;border-radius:10px;padding:6px}
 .note{color:#9aa3b2;font-size:12px;margin-top:10px}
 </style></head><body>
-<h1>S13r+S7fr \u770B\u677F <span id="mode"></span></h1>
+<h1>S13r+S7br \u770B\u677F <span id="mode"></span></h1>
 <div class="cards" id="cards"></div>
 <div class="meta" id="meta"></div>
 <div class="wrap" id="signals" style="padding:12px 16px;margin-bottom:14px;font-size:14px;line-height:1.7">\u4FE1\u53F7\u52A0\u8F7D\u4E2D\u2026</div>
@@ -119176,7 +119176,7 @@ async function load(){
       card('\u4ECA\u65E5\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(s.today.realizedPnl)+'U',cls(s.today.realizedPnl))+
       card('\u5168\u90E8 \u5355\u6570/\u80DC\u7387',s.all.total+' / '+pct(s.all))+
       today('S13r',s.todayS13r)+total('S13r',s.S13r)+
-      today('S7fr',s.todayS7fr)+total('S7fr',s.S7fr);
+      today('S7br',s.todayS7br)+total('S7br',s.S7br);
     document.getElementById('meta').innerHTML='\u8FD0\u884C\u65F6\u957F '+dur(d.uptimeSec)+' \xB7 \u6700\u8FD1\u8BC4\u4F30 '+(d.lastTickAt?tm(d.lastTickAt).slice(11):'\u2014')+(d.halted?' \xB7 <span class="neg">\u5DF2\u505C\u673A\uFF1A'+d.halted+'</span>':'');
     const sg=d.signals;
     document.getElementById('signals').innerHTML=sg?('<b>\u4FE1\u53F7\u72B6\u6001</b> \u73B0\u4EF7 '+fmt(sg.spot,0)+' \xB7 \u03C3\u5206\u4F4D '+fmt(sg.volPercentile,0)+'\uFF08S4\u9700\u226570\uFF0CS7\u9700\u226480\uFF09\xB7 \u76F8\u5BF9\u91CF '+fmt(sg.relVol)+'\uFF08S4\u9700\u22651.5\uFF09'+
@@ -119214,7 +119214,7 @@ function startDashboard() {
   });
 }
 async function main() {
-  say(`Polymarket ${VERSION3} S13r+S7fr\u4E00\u8D77\u8DD1\uFF08S13r 15m\u5269300-270\u79D2\u70ED\u95E80.80-0.90\u9650\u4EF70.90\uFF1BS7fr 5m/15m\u5269120-90\u79D2\u70ED\u95E80.60-0.70\u3001\u03C3\u5206\u4F4D\u226480\u3001\u9650\u4EF70.70\uFF1B\u4EF7\u5DEE\u22640.02\uFF09 ${LIVE ? "\u5B9E\u76D8" : "dry-run\uFF08\u53EA\u6A21\u62DF\u4E0D\u4E0B\u5355\uFF09"}\u6A21\u5F0F`);
+  say(`Polymarket ${VERSION3} S13r+S7br\u4E00\u8D77\u8DD1\uFF08S13r 15m\u5269300-270\u79D2\u70ED\u95E80.80-0.90\u9650\u4EF70.90\uFF1BS7br 5m/15m\u5269120-90\u79D2\u70ED\u95E80.55-0.65\u3001\u03C3\u5206\u4F4D\u226480\u3001\u9650\u4EF70.65\uFF1B\u4EF7\u5DEE\u22640.02\uFF09 ${LIVE ? "\u5B9E\u76D8" : "dry-run\uFF08\u53EA\u6A21\u62DF\u4E0D\u4E0B\u5355\uFF09"}\u6A21\u5F0F`);
   say(`\u8D44\u91D1\u4E0A\u9650 ${C.capitalCapU}U\uFF0C\u6BCF\u5355 ${C.sharesPerOrder} \u4EFD\uFF0C\u65E0\u4E8F\u635F\u505C\u673A\uFF08\u6309\u4F60\u7684\u51B3\u5B9A\uFF09\uFF0CFAK\u7ACB\u5373\u6210\u4EA4\u6216\u53D6\u6D88`);
   await startDashboard();
   say(`\u7D2F\u8BA1\u5DF2\u5B9E\u73B0\u76C8\u4E8F ${state.realizedPnl.toFixed(2)}U${state.halted ? `\uFF0C\u5DF2\u505C\u673A\uFF1A${state.halted}` : ""}`);
@@ -119231,7 +119231,7 @@ async function main() {
     say("\u5355\u8F6E\u8BC4\u4F30\u5B8C\u6210\u3002");
     return;
   }
-  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\u4E00\u6B21\uFF08S13r 15m\u5269300-270\u79D2\u3001S7fr 5m/15m\u5269120-90\u79D2\u89E6\u53D1\uFF0C\u9650\u4EF7\u56FA\u5B9A0.90/0.70\uFF0C\u8DDF\u6A21\u62DF\u4E00\u81F4\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
+  say(`\u5F00\u59CB\u5FAA\u73AF\uFF1A\u6BCF 1 \u79D2\u8BC4\u4F30\u4E00\u6B21\uFF08S13r 15m\u5269300-270\u79D2\u3001S7br 5m/15m\u5269120-90\u79D2\u89E6\u53D1\uFF0C\u9650\u4EF7\u56FA\u5B9A0.90/0.70\uFF0C\u8DDF\u6A21\u62DF\u4E00\u81F4\uFF09\uFF0CCtrl+C \u505C\u6B62\u3002\u5173\u673A/\u5173\u7EC8\u7AEF\u5373\u505C\u3002`);
   setInterval(() => tick().catch((e) => say("tick \u5F02\u5E38", e.message)), C.tickMs);
 }
 main().catch((e) => {
