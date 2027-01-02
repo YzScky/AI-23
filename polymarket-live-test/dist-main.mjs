@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2027.01.02-poly-s13s39r-1";
+var VERSION3 = "v2027.01.02-poly-s13s39r-2";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -119178,8 +119178,8 @@ async function load(){
       card('\u7D2F\u8BA1\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(d.realizedPnl)+'U',cls(d.realizedPnl))+
       card('\u4ECA\u65E5\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(s.today.realizedPnl)+'U',cls(s.today.realizedPnl))+
       card('\u5168\u90E8 \u5355\u6570/\u80DC\u7387',s.all.total+' / '+pct(s.all))+
-      today('S13r',s.todayS13r)+total('S13r',s.S13r)+
-      today('S39r',s.todayS39r)+total('S39r',s.S39r);
+      today('S13r',s.todayS13r)+total('S13r',s.S13r)+card('S13r \u4eca\u65e5/\u603b\u5229\u6da6',fmt(s.todayS13r.realizedPnl)+'U / '+fmt(s.S13r.pnl)+'U',cls(s.todayS13r.realizedPnl))+
+      today('S39r',s.todayS39r)+total('S39r',s.S39r)+card('S39r \u4eca\u65e5/\u603b\u5229\u6da6',fmt(s.todayS39r.realizedPnl)+'U / '+fmt(s.S39r.pnl)+'U',cls(s.todayS39r.realizedPnl));
     document.getElementById('meta').innerHTML='\u8FD0\u884C\u65F6\u957F '+dur(d.uptimeSec)+' \xB7 \u6700\u8FD1\u8BC4\u4F30 '+(d.lastTickAt?tm(d.lastTickAt).slice(11):'\u2014')+(d.halted?' \xB7 <span class="neg">\u5DF2\u505C\u673A\uFF1A'+d.halted+'</span>':'');
     const sg=d.signals;
     document.getElementById('signals').innerHTML=sg?('<b>\u4FE1\u53F7\u72B6\u6001</b> \u73B0\u4EF7 '+fmt(sg.spot,0)+' \xB7 \u03C3\u5206\u4F4D '+fmt(sg.volPercentile,0)+'\uFF08S4\u9700\u226570\uFF0CS7\u9700\u226480\uFF09\xB7 \u76F8\u5BF9\u91CF '+fmt(sg.relVol)+'\uFF08S4\u9700\u22651.5\uFF09'+
