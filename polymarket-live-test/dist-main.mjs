@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2027.01.02-poly-s13s39r-2";
+var VERSION3 = "v2027.01.02-poly-s13s39s27-1";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118932,6 +118932,16 @@ async function tickInner() {
         remaining >= C.s4.minRemainingSec ? null : `\u5269${remaining}s\u592A\u5C11`
       ].filter(Boolean)
     };
+    if (tf === "5m" && remaining <= C.s38.bucketSec && remaining > C.s38.bucketSec - C.s38.bucketToleranceSec && upBook?.bestAsk != null && downBook?.bestAsk != null && vol.percentile != null && vol.percentile <= C.s38.volPercentileMax) {
+      const favSide = upBook.bestAsk >= downBook.bestAsk ? "Up" : "Down";
+      const favBook = favSide === "Up" ? upBook : downBook;
+      const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
+      let vwapOk = true;
+      if (favBook.bestAsk > 0.65) { const cs = (klinesCache?.candles || []).filter((c) => c[0] >= windowStart * 1000); let pv = 0, vv = 0; for (const c of cs) { const tp = (Number(c[2]) + Number(c[3]) + Number(c[4])) / 3; pv += tp * Number(c[5]); vv += Number(c[5]); } const vwap = vv > 0 ? pv / vv : null; const dev = vwap ? (spot - vwap) / vwap : null; vwapOk = dev != null && (favSide === "Up" ? dev >= 0.001 : dev <= -0.001); }
+      if (vwapOk && spread3 != null && spread3 <= C.s38.maxSpread && favBook.bestAsk >= C.s38.priceLow && favBook.bestAsk <= C.s38.priceHigh) {
+        await enqueueOrder({ strategy: "S27r", tf, windowStart, side: favSide, tickStartedAt, positionId: favSide === "Up" ? ev.data.upPosition : ev.data.downPosition, marketVersion: ev.data.marketVersion, token: favSide === "Up" ? ev.data.upToken : ev.data.downToken, book: favBook, priceCap: C.s38.priceHigh, signals: { ...signals, favAsk: favBook.bestAsk, spread: spread3 } });
+      }
+    }
     if (false) {
       await enqueueOrder({
         strategy: "S4",
@@ -119127,15 +119137,17 @@ function dashState() {
       todayS13r: todaySummary(state.orders.filter((o) => o.strategy === "S13r")),
       todayS19r: todaySummary(state.orders.filter((o) => o.strategy === "S19r")),
       todayS39r: todaySummary(state.orders.filter((o) => o.strategy === "S39r")),
+      todayS27r: todaySummary(state.orders.filter((o) => o.strategy === "S27r")),
       S13r: summarize(state.orders.filter((o) => o.strategy === "S13r")),
       S19r: summarize(state.orders.filter((o) => o.strategy === "S19r")),
-      S39r: summarize(state.orders.filter((o) => o.strategy === "S39r"))
+      S39r: summarize(state.orders.filter((o) => o.strategy === "S39r")),
+      S27r: summarize(state.orders.filter((o) => o.strategy === "S27r"))
     },
     orders
   };
 }
 var DASH_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>S13r+S39r \u5B9E\u76D8\u770B\u677F</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>S13r+S39r+S27r \u5B9E\u76D8\u770B\u677F</title>
 <style>
 body{background:#0f1115;color:#e8eaed;font-family:-apple-system,"PingFang SC",sans-serif;margin:0;padding:16px}
 h1{font-size:20px;margin:0 0 12px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
@@ -119149,7 +119161,7 @@ th{color:#9aa3b2;font-weight:500}td:first-child,th:first-child{text-align:left}
 .wrap{overflow-x:auto;background:#151923;border:1px solid #242a35;border-radius:10px;padding:6px}
 .note{color:#9aa3b2;font-size:12px;margin-top:10px}
 </style></head><body>
-<h1>S13r+S39r \u770B\u677F <span id="mode"></span></h1>
+<h1>S13r+S39r+S27r \u770B\u677F <span id="mode"></span></h1>
 <div class="cards" id="cards"></div>
 <div class="meta" id="meta"></div>
 <div class="wrap" id="signals" style="padding:12px 16px;margin-bottom:14px;font-size:14px;line-height:1.7">\u4FE1\u53F7\u52A0\u8F7D\u4E2D\u2026</div>
@@ -119179,7 +119191,7 @@ async function load(){
       card('\u4ECA\u65E5\u5DF2\u5B9E\u73B0\u76C8\u4E8F',fmt(s.today.realizedPnl)+'U',cls(s.today.realizedPnl))+
       card('\u5168\u90E8 \u5355\u6570/\u80DC\u7387',s.all.total+' / '+pct(s.all))+
       today('S13r',s.todayS13r)+total('S13r',s.S13r)+card('S13r \u4eca\u65e5/\u603b\u5229\u6da6',fmt(s.todayS13r.realizedPnl)+'U / '+fmt(s.S13r.pnl)+'U',cls(s.todayS13r.realizedPnl))+
-      today('S39r',s.todayS39r)+total('S39r',s.S39r)+card('S39r \u4eca\u65e5/\u603b\u5229\u6da6',fmt(s.todayS39r.realizedPnl)+'U / '+fmt(s.S39r.pnl)+'U',cls(s.todayS39r.realizedPnl));
+      today('S39r',s.todayS39r)+total('S39r',s.S39r)+card('S39r \u4eca\u65e5/\u603b\u5229\u6da6',fmt(s.todayS39r.realizedPnl)+'U / '+fmt(s.S39r.pnl)+'U',cls(s.todayS39r.realizedPnl))+today('S27r',s.todayS27r)+total('S27r',s.S27r)+card('S27r \u4eca\u65e5/\u603b\u5229\u6da6',fmt(s.todayS27r.realizedPnl)+'U / '+fmt(s.S27r.pnl)+'U',cls(s.todayS27r.realizedPnl));
     document.getElementById('meta').innerHTML='\u8FD0\u884C\u65F6\u957F '+dur(d.uptimeSec)+' \xB7 \u6700\u8FD1\u8BC4\u4F30 '+(d.lastTickAt?tm(d.lastTickAt).slice(11):'\u2014')+(d.halted?' \xB7 <span class="neg">\u5DF2\u505C\u673A\uFF1A'+d.halted+'</span>':'');
     const sg=d.signals;
     document.getElementById('signals').innerHTML=sg?('<b>\u4FE1\u53F7\u72B6\u6001</b> \u73B0\u4EF7 '+fmt(sg.spot,0)+' \xB7 \u03C3\u5206\u4F4D '+fmt(sg.volPercentile,0)+'\uFF08S4\u9700\u226570\uFF0CS7\u9700\u226480\uFF09\xB7 \u76F8\u5BF9\u91CF '+fmt(sg.relVol)+'\uFF08S4\u9700\u22651.5\uFF09'+
@@ -119217,7 +119229,7 @@ function startDashboard() {
   });
 }
 async function main() {
-  say(`Polymarket ${VERSION3} S13r+S39r\u4E00\u8D77\u8DD1\uFF08S13r 15m\u5269300-270\u79D2\u70ED\u95E80.80-0.90\u9650\u4EF70.90\uFF1BS39r 5m/15m\u5269120-90\u79D2\u70ED\u95E80.60-0.70\u3001decay60\u226510\u3001\u03C3\u5206\u4F4D\u226480\u3001\u9650\u4EF70.65\uFF1B\u4EF7\u5DEE\u22640.02\uFF09 ${LIVE ? "\u5B9E\u76D8" : "dry-run\uFF08\u53EA\u6A21\u62DF\u4E0D\u4E0B\u5355\uFF09"}\u6A21\u5F0F`);
+  say(`Polymarket ${VERSION3} S13r+S39r+S27r\u4E00\u8D77\u8DD1\uFF08S13r 15m\u5269300-270\u79D2\u70ED\u95E80.80-0.90\u9650\u4EF70.90\uFF1BS39r 5m/15m\u5269120-90\u79D2\u70ED\u95E80.60-0.70\u3001decay60\u226510\u3001\u03C3\u5206\u4F4D\u226480\u3001\u9650\u4EF70.65\uFF1B\u4EF7\u5DEE\u22640.02\uFF09 ${LIVE ? "\u5B9E\u76D8" : "dry-run\uFF08\u53EA\u6A21\u62DF\u4E0D\u4E0B\u5355\uFF09"}\u6A21\u5F0F`);
   say(`\u8D44\u91D1\u4E0A\u9650 ${C.capitalCapU}U\uFF0C\u6BCF\u5355 ${C.sharesPerOrder} \u4EFD\uFF0C\u65E0\u4E8F\u635F\u505C\u673A\uFF08\u6309\u4F60\u7684\u51B3\u5B9A\uFF09\uFF0CFAK\u7ACB\u5373\u6210\u4EA4\u6216\u53D6\u6D88`);
   await startDashboard();
   say(`\u7D2F\u8BA1\u5DF2\u5B9E\u73B0\u76C8\u4E8F ${state.realizedPnl.toFixed(2)}U${state.halted ? `\uFF0C\u5DF2\u505C\u673A\uFF1A${state.halted}` : ""}`);
