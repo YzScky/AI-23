@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2027.01.02-poly-s13s39s27-1";
+var VERSION3 = "v2027.01.02-poly-s13s39s27-2";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118937,7 +118937,7 @@ async function tickInner() {
       const favBook = favSide === "Up" ? upBook : downBook;
       const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
       let vwapOk = true;
-      if (favBook.bestAsk > 0.65) { const cs = (klinesCache?.candles || []).filter((c) => c[0] >= windowStart * 1000); let pv = 0, vv = 0; for (const c of cs) { const tp = (Number(c[2]) + Number(c[3]) + Number(c[4])) / 3; pv += tp * Number(c[5]); vv += Number(c[5]); } const vwap = vv > 0 ? pv / vv : null; const dev = vwap ? (spot - vwap) / vwap : null; vwapOk = dev != null && (favSide === "Up" ? dev >= 0.001 : dev <= -0.001); }
+      if (favBook.bestAsk > 0.65) { const cs = (klinesCache?.candles || []).filter((c) => c.time >= windowStart); let pv = 0, vv = 0; for (const c of cs) { const tp = (c.high + c.low + c.close) / 3; pv += tp * c.volume; vv += c.volume; } const vwap = vv > 0 ? pv / vv : null; const dev = vwap ? (spot - vwap) / vwap : null; vwapOk = dev != null && (favSide === "Up" ? dev >= 0.001 : dev <= -0.001); }
       if (vwapOk && spread3 != null && spread3 <= C.s38.maxSpread && favBook.bestAsk >= C.s38.priceLow && favBook.bestAsk <= C.s38.priceHigh) {
         await enqueueOrder({ strategy: "S27r", tf, windowStart, side: favSide, tickStartedAt, positionId: favSide === "Up" ? ev.data.upPosition : ev.data.downPosition, marketVersion: ev.data.marketVersion, token: favSide === "Up" ? ev.data.upToken : ev.data.downToken, book: favBook, priceCap: C.s38.priceHigh, signals: { ...signals, favAsk: favBook.bestAsk, spread: spread3 } });
       }
@@ -118985,7 +118985,7 @@ async function tickInner() {
       const favBook = favSide === "Up" ? upBook : downBook;
       const spread3 = favBook.bestBid != null ? favBook.bestAsk - favBook.bestBid : null;
       let vwapOk = true;
-      { const cs = klinesCache?.candles || []; const c60 = cs.length >= 2 ? Number(cs[cs.length - 2][4]) : null; const decay60 = c60 == null ? null : (favSide === "Up" ? c60 - spot : spot - c60); vwapOk = decay60 != null && decay60 >= 10; }
+      { const cs = klinesCache?.candles || []; const c60 = cs.length >= 2 ? Number(cs[cs.length - 2].close) : null; const decay60 = c60 == null ? null : (favSide === "Up" ? c60 - spot : spot - c60); vwapOk = decay60 != null && decay60 >= 10; }
       if (vwapOk && spread3 != null && spread3 <= C.s38.maxSpread && favBook.bestAsk >= C.s38.priceLow && favBook.bestAsk <= C.s38.priceHigh) {
         await enqueueOrder({
           strategy: "S39r",
