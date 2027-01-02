@@ -118068,7 +118068,7 @@ var args = new Set(process.argv.slice(2));
 var LIVE = args.has("--live");
 var ONCE = args.has("--once");
 var S7_ONLY = args.has("--s7-only");
-var VERSION3 = "v2027.01.02-poly-s13s39s27-2";
+var VERSION3 = "v2027.01.02-poly-s13s39s27-3";
 var cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));
 var C = {
   capitalCapU: 20,
@@ -118911,6 +118911,16 @@ async function tickInner() {
       ready: s7Missing.length === 0,
       missing: s7Missing
     };
+    const c60ref = k1.data.length >= 2 ? Number(k1.data[k1.data.length - 2].close) : null;
+    const decay60Now = c60ref == null || !s7FavSide ? null : (s7FavSide === "Up" ? c60ref - spot : spot - c60ref);
+    const s39Missing = [
+      remaining > 120 ? `剩${remaining}s未到120-90s` : remaining <= 90 ? `已过120-90s(剩${remaining}s)` : null,
+      vol.percentile == null ? "σ无数据" : vol.percentile > 80 ? `σ分位${vol.percentile.toFixed(0)}>80` : null,
+      s7FavAsk == null ? "无盘口" : s7FavAsk < 0.6 || s7FavAsk > 0.7 ? `热门${s7FavAsk.toFixed(3)}不在0.60-0.70` : null,
+      s7FavAsk != null && (s7Spread == null || s7Spread > 0.02) ? `价差${s7Spread == null ? "无" : s7Spread.toFixed(3)}>0.02` : null,
+      decay60Now == null ? "decay60无数据" : decay60Now < 10 ? `decay60=${decay60Now.toFixed(0)}<10` : null
+    ].filter(Boolean);
+    const s39State = { favSide: s7FavSide, favAsk: s7FavAsk, remaining, decay60: decay60Now, ready: s39Missing.length === 0, missing: s39Missing };
     const br = windowBreakout(k1.data, windowStart, spot);
     const inside = k1.data.filter((c) => c.time >= windowStart && c.closed !== false);
     sigState.windows[tf] = {
@@ -118923,6 +118933,7 @@ async function tickInner() {
       upAsk: upBook?.bestAsk ?? null,
       downAsk: downBook?.bestAsk ?? null,
       s7: s7State,
+      s39: s39State,
       s4Missing: [
         S7_ONLY ? "S4\u5DF2\u5173\u95ED(--s7-only\uFF0C\u53EA\u8DD1S7)" : null,
         vol.percentile >= C.s4.volPercentileMin ? null : `\u03C3\u5206\u4F4D${vol.percentile?.toFixed(0)}<${C.s4.volPercentileMin}`,
@@ -119038,7 +119049,8 @@ async function tickInner() {
       const x = sigState.windows[tf]?.s7;
       return x ? `S13r ${tf} ${x.favSide ? "\u70ED\u95E8" + x.favSide + " " + x.favAsk.toFixed(3) : "\u65E0\u76D8\u53E3"} \u4EF7\u5DEE${x.spread == null ? "\u2014" : x.spread.toFixed(3)} \u5269${x.remaining}s\uFF0815m\u5269300-270s\u3001\u70ED\u95E80.80-0.90\u89E6\u53D1\uFF09` : `S13r ${tf} \u65E0\u6570\u636E`;
     };
-    say(`\u4FE1\u53F7 \u73B0\u4EF7${spot.toFixed(0)} \u03C3\u5206\u4F4D${vol.percentile?.toFixed(0)} \u76F8\u5BF9\u91CF${vol.relVol?.toFixed(2)} | ${w("5m")} | ${w("15m")} | ${w7("5m")} | ${w7("15m")}`);
+    const w39 = (tf) => { const x = sigState.windows[tf]?.s39; return x ? `S39r ${tf} ${x.favSide ? "热门" + x.favSide + " " + x.favAsk.toFixed(3) : "无盘口"} decay60=${x.decay60 == null ? "无" : x.decay60.toFixed(0)} 剩${x.remaining}s${x.ready ? " 条件齐" : " 缺:" + x.missing.join("/")}` : `S39r ${tf} 无数据`; };
+    say(`\u4FE1\u53F7 \u73B0\u4EF7${spot.toFixed(0)} \u03C3\u5206\u4F4D${vol.percentile?.toFixed(0)} \u76F8\u5BF9\u91CF${vol.relVol?.toFixed(2)} | ${w("5m")} | ${w("15m")} | ${w7("5m")} | ${w7("15m")} | ${w39("5m")} | ${w39("15m")}`);
   }
   if (Date.now() - lastSettleAt >= 15e3) {
     lastSettleAt = Date.now();
